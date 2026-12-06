@@ -13,6 +13,7 @@ from typing import Any
 
 from fastapi import APIRouter, Query, HTTPException
 
+from app.plot_link import public_disclosures_for_plot
 from app.store import store
 
 router = APIRouter(prefix="/api/cross-link", tags=["跨模块链路"])
@@ -92,10 +93,8 @@ def cross_link_by_plot(plot_number: str = Query(..., description="地块编号�
             if any(pid in str(tr.get("评审项目", "")) for pid in admin_recorded_ids + [plot_number])
         ]
         result["chains"]["enterprise_super"] = _find_by_field("enterprise_super", "监管地块", plot_number)
-        result["chains"]["public_disclose"] = [
-            pd for pd in store.rows("public_disclose")
-            if plot_number in str(pd.get("公开事项", ""))
-        ]
+        result["chains"]["public_disclose"] = public_disclosures_for_plot(
+            plot_number, store.rows("public_disclose"))
 
     result["summary"] = {
         "total_plot": len(plot),
@@ -104,6 +103,7 @@ def cross_link_by_plot(plot_number: str = Query(..., description="地块编号�
         "high_risk": sum(1 for rg in result["chains"].get("risk_grade", []) if rg.get("风险等级") == "高风险"),
         "total_plans": len(result["chains"].get("remedy_plan", [])),
         "total_wells": len(result["chains"].get("monitor_well", [])),
+        "total_discloses": len(result["chains"].get("public_disclose", [])),
     }
     return result
 

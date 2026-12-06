@@ -1,6 +1,13 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  DisclosureFeedbackDetail,
+  EntryRow,
+  OverviewResult,
+  PageResult,
+  PlotDisclosureResult,
+} from '@/data/types'
 
 export { moduleMeta }
 
@@ -38,11 +45,36 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  values: Record<string, unknown> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values }),
   })
+  return await response.json()
+}
+
+export async function getPublicDiscloseFeedback(entryId: number): Promise<DisclosureFeedbackDetail> {
+  const response = await request(`/api/public-disclose/items/${entryId}/feedback`)
+  if (!response.ok) throw new Error('公开事项反馈详情读取失败')
+  return await response.json()
+}
+
+export async function getPublicDiscloseFeedbackByReceipt(
+  receiptNumber: string,
+): Promise<DisclosureFeedbackDetail> {
+  const response = await request(
+    `/api/public-disclose/receipts/${encodeURIComponent(receiptNumber)}`,
+  )
+  if (!response.ok) throw new Error(`反馈编号 ${receiptNumber} 不存在或已归档`)
+  return await response.json()
+}
+
+export async function publicDisclosuresForPlot(plotNumber: string): Promise<PlotDisclosureResult> {
+  const response = await request(
+    `/api/cross-link/public-disclose?plot_number=${encodeURIComponent(plotNumber)}`,
+  )
+  if (!response.ok) throw new Error('公开事项地块查询失败')
   return await response.json()
 }
 

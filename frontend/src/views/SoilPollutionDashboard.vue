@@ -224,6 +224,7 @@
             <span class="danger-text">高风险: {{ queryResult.summary.high_risk }}</span>
             <span>修复方案: {{ queryResult.summary.total_plans }}</span>
             <span>监测井: {{ queryResult.summary.total_wells }}</span>
+            <span v-if="queryResult.summary.total_discloses !== undefined">公开事项: {{ queryResult.summary.total_discloses }}</span>
           </div>
           <div class="result-chains">
             <details v-for="(items, chainName) in queryResult.chains" :key="chainName" :open="items && (items as any[]).length > 0">
@@ -238,6 +239,30 @@
           </div>
         </div>
         <div v-if="queryError" class="query-error">{{ queryError }}</div>
+
+        <!-- 信息公开地块归属：只按完整地块编号匹配，并展示关联依据 -->
+        <div v-if="queryResult" class="public-disclose-result" data-testid="plot-public-disclose">
+          <h4>地块「{{ queryResult.plot_number }}」关联公开事项</h4>
+          <table v-if="publicDiscloses.length" class="data-table">
+            <thead>
+              <tr><th>事项编号</th><th>公开事项</th><th>完整地块范围</th><th>关联依据</th></tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="item in publicDiscloses"
+                :key="String(item.id)"
+                :data-testid="`public-disclose-${item.id}`"
+              >
+                <td>{{ item.事项编号 ?? `PD-${String(item.id).padStart(3, '0')}` }}</td>
+                <td>{{ item.公开事项 }}</td>
+                <td>{{ Array.isArray(item.关联地块范围) ? (item.关联地块范围 as string[]).join('、') : item.关联地块 }}</td>
+                <td>{{ item.关联依据 }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p v-else class="empty-hint">该地块没有关联的公开事项</p>
+          <p v-if="publicDiscloseError" class="query-error">{{ publicDiscloseError }}</p>
+        </div>
       </section>
     </template>
   </section>
@@ -246,6 +271,8 @@
 <script setup lang="ts">
 import { onMounted, ref, computed } from 'vue'
 import { fetchJson } from '@/api/client'
+import { publicDisclosuresForPlot } from '@/api/backend-service'
+import type { EntryRow } from '@/data/types'
 
 interface DashboardData {
   chains: Record<string, ChainData>
@@ -287,6 +314,8 @@ const queryPlotNumber = ref('')
 const querying = ref(false)
 const queryResult = ref<PlotQueryResult | null>(null)
 const queryError = ref('')
+const publicDiscloses = ref<EntryRow[]>([])
+const publicDiscloseError = ref('')
 
 function chain(key: string): ChainData {
   return dashboard.value.chains[key] || ({} as ChainData)
@@ -307,9 +336,16 @@ async function queryPlot() {
   if (!val) return
   querying.value = true
   queryError.value = ''
+  publicDiscloseError.value = ''
   queryResult.value = null
+  publicDiscloses.value = []
   try {
     queryResult.value = await fetchJson<PlotQueryResult>(`/api/cross-link/by-plot-number?plot_number=${encodeURIComponent(val)}`)
+    try {
+      publicDiscloses.value = (await publicDisclosuresForPlot(val)).items
+    } catch (e: unknown) {
+      publicDiscloseError.value = e instanceof Error ? e.message : '公开事项读取失败'
+    }
   } catch (e: unknown) {
     queryError.value = e instanceof Error ? e.message : '查询失败'
   } finally {

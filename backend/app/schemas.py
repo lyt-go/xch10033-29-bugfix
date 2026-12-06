@@ -27,5 +27,15 @@ class EntryPayload(BaseModel):
 
 
 class ActionPayload(BaseModel):
+    # 允许调用方把反馈编号、处理组等直接写在顶层，路由层会并入 values，
+    # 这样两种写法（values 包裹 / 顶层平铺）都能用。
+    model_config = {"extra": "allow"}
+
     action: str
+    values: dict[str, Any] = Field(default_factory=dict)
     remark: str | None = None
+
+    def merged_values(self) -> dict[str, Any]:
+        extra = dict(self.model_extra or {})
+        extra.update(self.values)
+        return extra

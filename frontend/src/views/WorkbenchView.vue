@@ -60,6 +60,15 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.key === 'public_disclose'"
+              class="link"
+              type="button"
+              :data-testid="`detail-${row.id}`"
+              @click="openFeedback(row)"
+            >
+              反馈受理
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -90,6 +99,71 @@
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
+
+    <div v-if="meta.key === 'public_disclose'" class="feedback-panel" data-testid="feedback-panel">
+      <h3>公开事项反馈受理</h3>
+      <form class="filter-bar" @submit.prevent="lookupReceipt">
+        <label class="filter-item">
+          <span>原反馈编号</span>
+          <input v-model="receiptNumber" data-testid="receipt-number" placeholder="如 FB-2026-0001" />
+        </label>
+        <button class="btn" data-testid="open-by-receipt" type="submit">从原号打开事项</button>
+      </form>
+      <p v-if="feedbackError" class="error-text" data-testid="feedback-error">{{ feedbackError }}</p>
+      <div v-if="feedbackDetail" class="feedback-detail" data-testid="feedback-detail">
+        <h4>
+          {{ feedbackDetail.事项编号 }} · {{ feedbackDetail.公开事项 }}
+          <small>（{{ feedbackDetail.地块范围 }}）</small>
+        </h4>
+        <p class="feedback-basis">关联依据：{{ feedbackDetail.关联依据 }}</p>
+        <p class="feedback-seat">
+          牵头组：{{ feedbackDetail.牵头组 || '尚未选定' }}；
+          可发回复组：{{ feedbackDetail.回复席?.可发回复组?.join('、') || '无' }}；
+          可补核实组：{{ feedbackDetail.回复席?.可补核实组?.join('、') || '无' }}
+        </p>
+        <p v-if="selectedRecord" class="feedback-seat" data-testid="opened-receipt">
+          当前凭据：{{ selectedRecord.反馈编号 }}；
+          回复席：{{ selectedRecord.回复席?.可发回复组?.join('、') || '无' }}；
+          补核实席：{{ selectedRecord.回复席?.可补核实组?.join('、') || '无' }}；
+          第一次受理编号：{{ selectedRecord.受理编号 || '未受理' }}
+        </p>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>反馈编号</th><th>涉及地块</th><th>受理编号</th><th>状态</th>
+              <th>受理快照</th><th>核实材料</th><th>办结回复</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="record in feedbackDetail.反馈记录" :key="record.反馈编号" :data-testid="`receipt-${record.反馈编号}`">
+              <td>{{ record.反馈编号 }}</td>
+              <td>{{ record.涉及地块?.join('、') || record.签发时地块范围?.join('、') }}</td>
+              <td>{{ record.受理编号 || '未受理' }}</td>
+              <td>{{ record.状态 }}</td>
+              <td>
+                {{ record.受理快照?.受理编号 || '—' }}
+                <small v-if="record.受理快照?.受理事项编号">
+                  / {{ record.受理快照.受理地块?.join('、') }} / {{ record.受理快照.受理回执 }}
+                </small>
+                <small v-if="record.是否已办结 && record.回复">
+                  / 办结回执 {{ record.回复.受理回执 }}（沿用 {{ record.回复.受理编号 }}）
+                </small>
+              </td>
+              <td>
+                <span v-for="(item, i) in record.核实材料" :key="i">
+                  {{ item.核实组 }}：{{ item.核实内容 }}（沿用 {{ item.受理编号 }}）
+                </span>
+                <span v-if="!record.核实材料?.length">—</span>
+              </td>
+              <td>{{ record.回复 ? `${record.回复.回复组}：${record.回复.内容}` : '—' }}</td>
+            </tr>
+            <tr v-if="!feedbackDetail.反馈记录?.length">
+              <td colspan="7" class="empty-state">该事项暂无反馈凭据</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -99,11 +173,13 @@ import { computed, onMounted, ref } from 'vue'
 import {
   createEntry,
   downloadEntries,
+  getPublicDiscloseFeedback,
+  getPublicDiscloseFeedbackByReceipt,
   listEntries,
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import type { DisclosureFeedbackDetail, EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -187,6 +263,33 @@ async function reload() {
     total.value = payload.total
   } catch (error) {
     if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
+  }
+}
+
+const receiptNumber = ref('')
+const feedbackDetail = ref<DisclosureFeedbackDetail | null>(null)
+const feedbackError = ref('')
+const selectedRecord = computed(() => feedbackDetail.value?.打开凭据 ?? null)
+
+async function openFeedback(row: EntryRow) {
+  feedbackError.value = ''
+  try {
+    feedbackDetail.value = await getPublicDiscloseFeedback(Number(row.id))
+  } catch (error) {
+    feedbackDetail.value = null
+    feedbackError.value = error instanceof Error ? error.message : '反馈详情读取失败'
+  }
+}
+
+async function lookupReceipt() {
+  feedbackError.value = ''
+  const number = receiptNumber.value.trim()
+  if (!number) return
+  try {
+    feedbackDetail.value = await getPublicDiscloseFeedbackByReceipt(number)
+  } catch (error) {
+    feedbackDetail.value = null
+    feedbackError.value = error instanceof Error ? error.message : '按反馈编号读取失败'
   }
 }
 

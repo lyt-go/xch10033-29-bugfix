@@ -11,6 +11,7 @@ from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
+from app.plot_link import public_disclosures_for_plot
 from app.routers import ROUTERS
 from app.store import store
 
@@ -34,6 +35,49 @@ def health() -> dict[str, object]:
 def overview() -> dict[str, object]:
     """运营概览：把各业务模块的待处理量汇总成看板卡片。"""
     return store.overview()
+
+
+# ========== 信息公开反馈受理：按原反馈编号续办 ==========
+# 这些固定路径必须在 resource 的 /api/{module} 通配路由之前注册。
+
+
+@app.get("/api/public-disclose/items/{entry_id}/feedback")
+def public_disclose_item_feedback(entry_id: int):
+    """经办人重新打开同一事项，核对关联依据、受理快照和回复席。"""
+    from app.services import service_for
+
+    service = service_for("public_disclose")
+    detail = service.feedback_detail(entry_id)
+    if detail is None:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=404, detail="公开档案不存在或已归档")
+    return detail
+
+
+@app.get("/api/public-disclose/receipts/{receipt_number}")
+def public_disclose_receipt(receipt_number: str):
+    """居民/经办人从原反馈号打开同一事项，查跨界意见和回复席。"""
+    from fastapi import HTTPException
+
+    from app.services import disclose_feedback as fb
+
+    detail = fb.open_item_by_receipt(receipt_number)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"反馈编号 {receipt_number} 不存在")
+    return detail
+
+
+@app.get("/api/cross-link/public-disclose")
+def cross_link_public_disclose(plot_number: str = Query(..., description="地块编号，如 PLOT-001")):
+    """按地块查公开事项：只按完整地块编号匹配，关联依据随结果返回。"""
+    from app.plot_link import normalize_plot_number, public_disclosures_for_plot
+
+    code = normalize_plot_number(plot_number)
+    if not code:
+        return {"plot_number": plot_number, "plot_code": "", "items": [], "total": 0}
+    items = public_disclosures_for_plot(code, store.rows("public_disclose"))
+    return {"plot_number": plot_number, "plot_code": code, "items": items, "total": len(items)}
 
 
 # ========== 跨模块聚合查询端点（必须在 resource 通配路由之前注册） ==========
@@ -178,9 +222,8 @@ def cross_link_by_plot(plot_number: str = Query(..., description="地块编号�
             if any(pid in str(tr.get("评审项目", "")) for pid in admin_recorded_ids + [plot_number])
         ]
         result["chains"]["enterprise_super"] = _find_by_field("enterprise_super", "监管地块", plot_number)
-        result["chains"]["public_disclose"] = [
-            pd for pd in store.rows("public_disclose") if plot_number in str(pd.get("公开事项", ""))
-        ]
+        result["chains"]["public_disclose"] = public_disclosures_for_plot(
+            plot_number, store.rows("public_disclose"))
 
     result["summary"] = {
         "total_plot": len(plot),
@@ -189,6 +232,7 @@ def cross_link_by_plot(plot_number: str = Query(..., description="地块编号�
         "high_risk": sum(1 for rg in result["chains"].get("risk_grade", []) if rg.get("风险等级") == "高风险"),
         "total_plans": len(result["chains"].get("remedy_plan", [])),
         "total_wells": len(result["chains"].get("monitor_well", [])),
+        "total_discloses": len(result["chains"].get("public_disclose", [])),
     }
     return result
 
